@@ -43,6 +43,7 @@ object AudioFileDecoder {
             } else 0L
 
             extractor.selectTrack(track)
+            AudioCodecFormat.prepare(format)
             val codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()
