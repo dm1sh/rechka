@@ -181,10 +181,10 @@
 
     <!-- One-time "What's new" card for the current release. Shown on the
          main screen only after setup problems are cleared. -->
-    <string name="main_card_whats_new_title">Что нового в 1.3.2</string>
-    <string name="main_card_whats_new_line1">• Короткое нажатие микрофона включает и останавливает запись и в режиме рации.</string>
-    <string name="main_card_whats_new_line2">• Удерживайте микрофон для диктовки или проведите вверх, чтобы зафиксировать запись.</string>
-    <string name="main_card_whats_new_line3">• Значок микрофона в карточке статистики сохраняет правильные пропорции.</string>
+    <string name="main_card_whats_new_title">Что нового в 1.3.3</string>
+    <string name="main_card_whats_new_line1">• Исправлена расшифровка некоторых MP4 с аудиодорожкой MP3.</string>
+    <string name="main_card_whats_new_line2">• Речка больше не передаёт MP3-декодеру лишние служебные данные.</string>
+    <string name="main_card_whats_new_line3">• Установленную модель GigaAM v4 при обновлении скачивать заново не нужно.</string>
 
     <string name="main_card_whats_new_dismiss">Понятно</string>
     <string name="main_needs_setup_sub">Несколько мелочей надо подкрутить — карточки ниже подскажут, что и где.</string>
