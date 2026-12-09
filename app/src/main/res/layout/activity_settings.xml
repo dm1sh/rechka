@@ -226,6 +226,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
+                <!-- valueTo is calculated from the overlay's screen and bubble size. -->
                 <com.google.android.material.slider.Slider
                     android:id="@+id/edgeMarginSlider"
                     android:layout_width="match_parent"
@@ -233,7 +234,7 @@
                     android:layout_marginTop="8dp"
                     android:stepSize="4"
                     android:valueFrom="-12"
-                    android:valueTo="24" />
+                    android:valueTo="0" />
 
             </LinearLayout>
             <View

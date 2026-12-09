@@ -11,6 +11,7 @@ import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import androidx.core.content.ContextCompat
 import ru.dm1sh.rechka.R
+import ru.dm1sh.rechka.util.BubblePlacement
 import ru.dm1sh.rechka.util.Prefs
 
 /**
@@ -33,8 +34,8 @@ class BubbleView @JvmOverloads constructor(
     // The microphone fills the 56dp disc, so the lower ribbon reaches the
     // circular button edge. Both dimensions follow the user-selected scale.
     private var sizeScale: Float = Prefs.getBubbleSize(context)
-    private var bubbleSize = (56 * dp * sizeScale).toInt()
-    private var iconSize = (56 * dp * sizeScale).toInt()
+    private var bubbleSize = BubblePlacement.discSizePx(dp, sizeScale)
+    private var iconSize = bubbleSize
 
     // Fallbacks if the host theme lacks M3 attrs (shouldn't happen — the
     // app theme is Theme.Rechka, Material3 — but keep the bubble
@@ -166,8 +167,8 @@ class BubbleView @JvmOverloads constructor(
         val newScale = Prefs.getBubbleSize(context)
         if (newScale == sizeScale) return false
         sizeScale = newScale
-        bubbleSize = (56 * dp * sizeScale).toInt()
-        iconSize = (56 * dp * sizeScale).toInt()
+        bubbleSize = BubblePlacement.discSizePx(dp, sizeScale)
+        iconSize = bubbleSize
         requestLayout()
         invalidate()
         return true
@@ -215,7 +216,7 @@ class BubbleView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val size = bubbleSize + (bubbleSize * 0.6f).toInt()
+        val size = BubblePlacement.viewSizePx(bubbleSize)
         setMeasuredDimension(size, size)
     }
 

@@ -10,12 +10,15 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.color.DynamicColors
 import ru.dm1sh.rechka.R
 import ru.dm1sh.rechka.overlay.BubbleView
+import ru.dm1sh.rechka.util.BubblePlacement
 import ru.dm1sh.rechka.util.Prefs
+import ru.dm1sh.rechka.util.bubbleScreenMetrics
 
 /**
  * Owns the floating bubble: WindowManager params, view lifecycle, touch
@@ -92,8 +95,7 @@ class BubbleOverlayController(
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = bubbleHorizontalGravity() or Gravity.CENTER_VERTICAL
-                x = edgeMarginPx()
+                configureHorizontalPosition(this)
                 // Restore the user's last drag position. Without this, every
                 // time Android restarts our service (memory pressure, OEM
                 // battery-saver killing the process, accessibility unbind/rebind
@@ -195,25 +197,38 @@ class BubbleOverlayController(
         attachFreshBubble(initiallyVisible)
     }
 
-    /** Side change is just gravity — update LayoutParams in place. */
-    fun applySide() {
+    /** Side and edge-margin changes only require updating the existing window. */
+    fun applySide() = applyHorizontalPosition()
+    fun applyEdgeMargin() = applyHorizontalPosition()
+
+    private fun applyHorizontalPosition() {
         val params = bubbleParams ?: return
-        params.gravity = bubbleHorizontalGravity() or Gravity.CENTER_VERTICAL
+        configureHorizontalPosition(params)
         try { windowManager.updateViewLayout(bubbleView, params) } catch (_: Exception) {}
     }
 
-    /** Edge margin change — update x in LayoutParams in place; no rebuild. */
-    fun applyEdgeMargin() {
-        val params = bubbleParams ?: return
-        params.x = edgeMarginPx()
-        try { windowManager.updateViewLayout(bubbleView, params) } catch (_: Exception) {}
+    private fun configureHorizontalPosition(params: WindowManager.LayoutParams) {
+        val screen = bubbleScreenMetrics(service)
+        val fromLeft = Prefs.getBubbleSide(service) == Prefs.BUBBLE_SIDE_LEFT
+        val margin = Prefs.getBubbleEdgeMargin(service)
+        val atCenter = BubblePlacement.isAtCenter(
+            screen, Prefs.getBubbleSize(service), fromLeft, margin,
+            Prefs.isBubbleHorizontallyCentered(service),
+        )
+        if (atCenter) {
+            // Let WindowManager centre the measured view, including its halo.
+            // Exclude horizontal bar insets only at the centre so it remains
+            // the physical screen centre even with a side navigation bar.
+            params.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            params.x = 0
+        } else {
+            params.gravity = (if (fromLeft) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+            params.x = BubblePlacement.marginPx(margin, screen.density)
+        }
+        val insetSides = if (atCenter) WindowInsets.Side.TOP or WindowInsets.Side.BOTTOM
+                         else WindowInsets.Side.all()
+        if (params.fitInsetsSides != insetSides) params.setFitInsetsSides(insetSides)
     }
-
-    private fun edgeMarginPx(): Int =
-        (Prefs.getBubbleEdgeMargin(service) * service.resources.displayMetrics.density).toInt()
-
-    private fun bubbleHorizontalGravity(): Int =
-        if (Prefs.getBubbleSide(service) == Prefs.BUBBLE_SIDE_LEFT) Gravity.START else Gravity.END
 
     /**
      * Services don't get DynamicColors applied automatically (that helper
@@ -228,6 +243,9 @@ class BubbleOverlayController(
     @SuppressLint("ClickableViewAccessibility")
     private fun attachFreshBubble(initiallyVisible: Boolean) {
         val params = bubbleParams ?: return
+        // Screen configuration or bubble size may have changed since the
+        // previous view was attached; retain both centred and absolute offsets.
+        configureHorizontalPosition(params)
         bubbleView?.let {
             try { windowManager.removeView(it) } catch (_: Exception) {}
         }

@@ -19,11 +19,16 @@ import com.google.android.material.textview.MaterialTextView
 import ru.dm1sh.rechka.R
 import ru.dm1sh.rechka.overlay.BubbleView
 import ru.dm1sh.rechka.service.LiteAccessibilityService
+import ru.dm1sh.rechka.util.BubblePlacement
+import ru.dm1sh.rechka.util.BubbleScreen
 import ru.dm1sh.rechka.util.Prefs
+import ru.dm1sh.rechka.util.bubbleScreenMetrics
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var appFilterSubtitle: MaterialTextView
+    private lateinit var previewBubble: BubbleView
+    private lateinit var edgeMarginSlider: Slider
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -47,8 +52,11 @@ class SettingsActivity : AppCompatActivity() {
         // changes are visible immediately without opening a chat. Initial
         // alpha is read here so the first paint matches stored prefs;
         // size/scale comes from BubbleView's own Prefs read in init.
-        val previewBubble = findViewById<BubbleView>(R.id.previewBubble)
+        previewBubble = findViewById(R.id.previewBubble)
         previewBubble.setIdleAlpha(Prefs.getBubbleAlpha(this))
+        edgeMarginSlider = findViewById(R.id.edgeMarginSlider)
+        edgeMarginSlider.valueFrom = Prefs.BUBBLE_EDGE_MARGIN_MIN.toFloat()
+        edgeMarginSlider.stepSize = Prefs.BUBBLE_EDGE_MARGIN_STEP.toFloat()
 
         val sideGroup = findViewById<MaterialButtonToggleGroup>(R.id.sideToggleGroup)
         // Pre-check the button matching the stored side BEFORE wiring the
@@ -57,14 +65,14 @@ class SettingsActivity : AppCompatActivity() {
             R.id.sideLeft else R.id.sideRight
         sideGroup.check(initialSideId)
         applyPreviewSide(previewBubble, Prefs.getBubbleSide(this))
-        applyPreviewEdgeMargin(previewBubble, Prefs.getBubbleSide(this), Prefs.getBubbleEdgeMargin(this))
+        refreshBubblePlacement()
         sideGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             val side = if (checkedId == R.id.sideLeft) Prefs.BUBBLE_SIDE_LEFT
                        else Prefs.BUBBLE_SIDE_RIGHT
             Prefs.setBubbleSide(this, side)
             applyPreviewSide(previewBubble, side)
-            applyPreviewEdgeMargin(previewBubble, side, Prefs.getBubbleEdgeMargin(this))
+            refreshBubblePlacement()
             LiteAccessibilityService.instance?.applyBubbleSideFromPrefs()
         }
 
@@ -80,6 +88,7 @@ class SettingsActivity : AppCompatActivity() {
             if (!fromUser) return@addOnChangeListener
             Prefs.setBubbleSize(this, value)
             previewBubble.applySizeScaleFromPrefs()
+            refreshBubblePlacement()
             // Size change requires a relayout — simplest is to rebuild the
             // bubble view, same as how wallpaper-colour changes are handled.
             LiteAccessibilityService.instance?.applyBubbleSizeFromPrefs()
@@ -102,18 +111,35 @@ class SettingsActivity : AppCompatActivity() {
             LiteAccessibilityService.instance?.applyBubbleAlphaFromPrefs()
         }
 
-        val edgeMarginSlider = findViewById<Slider>(R.id.edgeMarginSlider)
-        edgeMarginSlider.valueFrom = Prefs.BUBBLE_EDGE_MARGIN_MIN.toFloat()
-        edgeMarginSlider.valueTo = Prefs.BUBBLE_EDGE_MARGIN_MAX.toFloat()
-        edgeMarginSlider.stepSize = Prefs.BUBBLE_EDGE_MARGIN_STEP.toFloat()
-        edgeMarginSlider.value = Prefs.getBubbleEdgeMargin(this).toFloat()
-        edgeMarginSlider.setLabelFormatter { value -> "${value.toInt()} dp" }
-        edgeMarginSlider.addOnChangeListener { _, value, fromUser ->
+        edgeMarginSlider.setLabelFormatter { value ->
+            if (value == edgeMarginSlider.valueTo) getString(R.string.settings_bubble_edge_margin_center)
+            else "${value.toInt()} dp"
+        }
+        edgeMarginSlider.addOnChangeListener { slider, value, fromUser ->
             if (!fromUser) return@addOnChangeListener
             val marginDp = value.toInt()
-            Prefs.setBubbleEdgeMargin(this, marginDp)
-            applyPreviewEdgeMargin(previewBubble, Prefs.getBubbleSide(this), marginDp)
+            Prefs.setBubbleEdgeMargin(this, marginDp, centered = value == slider.valueTo)
+            updatePreviewPosition()
             LiteAccessibilityService.instance?.applyBubbleEdgeMarginFromPrefs()
+        }
+        edgeMarginSlider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) = Unit
+            override fun onStopTrackingTouch(slider: Slider) {
+                // The stored absolute value may have been temporarily clamped
+                // to the last stop after a resize. A deliberate tap there should
+                // select persistent centring even if the thumb didn't move.
+                if (slider.value == slider.valueTo && !Prefs.isBubbleHorizontallyCentered(this@SettingsActivity)) {
+                    Prefs.setBubbleEdgeMargin(this@SettingsActivity, slider.value.toInt(), centered = true)
+                    updatePreviewPosition()
+                    LiteAccessibilityService.instance?.applyBubbleEdgeMarginFromPrefs()
+                }
+            }
+        })
+        (previewBubble.parent as? View)?.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) refreshBubblePlacement()
+        }
+        previewBubble.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) updatePreviewPosition()
         }
 
         val hapticsSwitch = findViewById<MaterialSwitch>(R.id.hapticsSwitch)
@@ -314,7 +340,7 @@ class SettingsActivity : AppCompatActivity() {
             previewBubble.applySizeScaleFromPrefs()
             previewBubble.setIdleAlpha(Prefs.BUBBLE_ALPHA_DEFAULT)
             applyPreviewSide(previewBubble, Prefs.BUBBLE_SIDE_RIGHT)
-            applyPreviewEdgeMargin(previewBubble, Prefs.BUBBLE_SIDE_RIGHT, Prefs.BUBBLE_EDGE_MARGIN_DEFAULT)
+            refreshBubblePlacement()
 
             LiteAccessibilityService.instance?.applyBubbleSizeFromPrefs()
             LiteAccessibilityService.instance?.applyBubbleAlphaFromPrefs()
@@ -328,13 +354,10 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateAppFilterSubtitle()
+        // Slider state restored by Android may contain the old screen's range.
+        refreshBubblePlacement()
     }
 
-    /**
-     * Push the preview bubble to the chosen side of its FrameLayout, so the
-     * Settings preview visually mirrors what the user picked. Uses the
-     * BubbleView's layout_gravity within its parent.
-     */
     private fun hintForPause(value: String): Int = when (value) {
         Prefs.PAUSE_MEDIUM -> R.string.settings_pause_hint_medium
         Prefs.PAUSE_LONG -> R.string.settings_pause_hint_long
@@ -349,12 +372,40 @@ class SettingsActivity : AppCompatActivity() {
         previewBubble.layoutParams = lp
     }
 
-    // Shifts the preview bubble horizontally to mirror the real overlay x offset.
-    // Right side: positive margin = move left (away from edge) → negative translationX.
-    // Left side:  positive margin = move right (away from edge) → positive translationX.
-    private fun applyPreviewEdgeMargin(previewBubble: BubbleView, side: String, marginDp: Int) {
-        val px = marginDp * resources.displayMetrics.density
-        previewBubble.translationX = if (side == Prefs.BUBBLE_SIDE_LEFT) px else -px
+    // Use the service's WindowManager, not the possibly split/letterboxed
+    // Settings activity. The app context is the fallback while the service is off.
+    private fun overlayScreen(): BubbleScreen =
+        bubbleScreenMetrics(LiteAccessibilityService.instance ?: applicationContext)
+
+    private fun refreshBubblePlacement() {
+        val screen = overlayScreen()
+        val fromLeft = Prefs.getBubbleSide(this) == Prefs.BUBBLE_SIDE_LEFT
+        val max = BubblePlacement.maxMarginDp(screen, Prefs.getBubbleSize(this), fromLeft)
+        val value = if (Prefs.isBubbleHorizontallyCentered(this)) max
+                    else Prefs.getBubbleEdgeMargin(this).coerceAtMost(max)
+        // Shrink the value before the range; expand the range before the value.
+        // Programmatic changes never overwrite the saved absolute offset.
+        if (edgeMarginSlider.value > max) edgeMarginSlider.value = max.toFloat()
+        if (edgeMarginSlider.valueTo != max.toFloat()) edgeMarginSlider.valueTo = max.toFloat()
+        if (edgeMarginSlider.value != value.toFloat()) edgeMarginSlider.value = value.toFloat()
+        updatePreviewPosition(screen)
+    }
+
+    private fun updatePreviewPosition(screen: BubbleScreen = overlayScreen()) {
+        val parent = previewBubble.parent as? View ?: return
+        if (parent.width <= 0) return // Recomputed on the first layout.
+        val scale = Prefs.getBubbleSize(this)
+        val previewWidth = previewBubble.width.takeIf { it > 0 }
+            ?: BubblePlacement.viewSizePx(previewBubble.resources.displayMetrics.density, scale)
+        previewBubble.translationX = BubblePlacement.previewTranslationPx(
+            screen = screen,
+            scale = scale,
+            fromLeft = Prefs.getBubbleSide(this) == Prefs.BUBBLE_SIDE_LEFT,
+            marginDp = Prefs.getBubbleEdgeMargin(this),
+            centerSelected = Prefs.isBubbleHorizontallyCentered(this),
+            previewWidthPx = parent.width,
+            previewViewWidthPx = previewWidth,
+        )
     }
 
     private fun updateAppFilterSubtitle() {

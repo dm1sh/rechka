@@ -259,7 +259,8 @@
     <string name="settings_bubble_size_title">Размер</string>
     <string name="settings_bubble_size_body">Какого размера должна быть кнопка с микрофоном.</string>
     <string name="settings_bubble_edge_margin_title">Отступ от края</string>
-    <string name="settings_bubble_edge_margin_body">Насколько далеко микрофон от края экрана.</string>
+    <string name="settings_bubble_edge_margin_body">Насколько далеко микрофон от края экрана. Передвиньте ползунок до конца, чтобы расположить его по центру.</string>
+    <string name="settings_bubble_edge_margin_center">По центру</string>
     <string name="settings_bubble_side_title">Положение</string>
     <string name="settings_bubble_side_body">С какой стороны экрана появляется микрофон.</string>
     <string name="settings_bubble_side_left">Слева</string>
