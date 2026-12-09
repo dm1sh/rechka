@@ -169,9 +169,15 @@ class VadRecorder(private val context: Context) {
         // between tap and mic-on is a millisecond of the user's first word that
         // will never be heard. On a modern device this is ~5-20 ms.
         val windowBytes = VAD_WINDOW_SIZE * 2
-        val bufferSize = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(windowBytes * 8)
+        // The reader starts after VAD initialization. Keep enough captured
+        // PCM for a typical cold start so the first words are not overwritten
+        // before AudioRecord.read() begins. Reads still use 32 ms windows.
+        val bufferSize = microphonePcmBufferBytes(
+            AudioRecord.getMinBufferSize(
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+            ),
+            SAMPLE_RATE,
+        )
         val audioRecord = AudioRecord(
             MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize
