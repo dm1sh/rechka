@@ -39,9 +39,8 @@ class VadRecorder(private val context: Context) {
         private const val VAD_WINDOW_SIZE = 512
         private const val VAD_MODEL_ASSET = "silero_vad.onnx"
         private const val SEGMENT_QUEUE_CAPACITY = 8
-        // Tail buffer safety net for manual stop before VAD's silence threshold.
-        // 0.25s minimum matches minSpeechDuration; 60s cap matches maxSpeechDuration.
-        private const val MIN_TAIL_BYTES = SAMPLE_RATE * 2 / 4           //  0.25s
+        // Raw hold-to-talk ignores VAD; require at least 0.25s of captured audio.
+        private const val MIN_RAW_BYTES = SAMPLE_RATE * 2 / 4           //  0.25s
         private const val MAX_TAIL_BYTES = SAMPLE_RATE * 2 * 60          // 60s
         // The VAD notices speech a little late, so its segment start can
         // clip the first phonemes. The recognizer also gets the few
@@ -223,7 +222,7 @@ class VadRecorder(private val context: Context) {
                             else if (read < 0) break
                         }
                     } finally {
-                        if (rawBuffer.size() >= MIN_TAIL_BYTES) {
+                        if (rawBuffer.size() >= MIN_RAW_BYTES) {
                             val pcm = rawBuffer.toByteArray()
                             Log.i(TAG, "Raw mode: queueing ${pcm.size}B (~${pcm.size / 32}ms) as single segment")
                             if (!segmentChannel.trySend(pcm).isSuccess) {
@@ -247,10 +246,8 @@ class VadRecorder(private val context: Context) {
                 }
 
                 val pcmWindow = ByteArray(windowBytes)
-                // Recent raw PCM (capped at 60s). Source of the pre-roll
-                // windows prepended to VAD segments, and a safety-net if
-                // the user stops recording mid-utterance and VAD's internal
-                // buffer has already been partially drained by flush().
+                // Recent raw PCM (capped at 60s), used to prepend pre-roll
+                // windows to VAD-detected segments.
                 val tailBuffer = ByteArrayOutputStream()
                 var segmentsEmitted = 0
                 // Absolute sample positions for pre-roll bookkeeping:
@@ -263,6 +260,18 @@ class VadRecorder(private val context: Context) {
                 // edge events to onSpeechActive (start of speech, end of
                 // speech). Initial false matches VAD's post-reset state.
                 var prevSpeechDetected = false
+
+                fun appendTail(bytes: ByteArray, count: Int) {
+                    if (tailBuffer.size() + count > MAX_TAIL_BYTES) {
+                        // Cap memory usage — drop the oldest half of the tail.
+                        val all = tailBuffer.toByteArray()
+                        val trimmed = all.copyOfRange(all.size / 2, all.size)
+                        tailBuffer.reset()
+                        tailBuffer.write(trimmed)
+                        tailStartSample += (all.size - trimmed.size) / 2
+                    }
+                    tailBuffer.write(bytes, 0, count)
+                }
 
                 // Raw PCM bytes from the tail buffer between absolute
                 // sample positions (clamped to what the tail still holds).
@@ -328,27 +337,24 @@ class VadRecorder(private val context: Context) {
                             else if (read < 0) break
                         }
                         if (offset < windowBytes) {
-                            // Partial read (AudioRecord stopped mid-window). Save
-                            // what we got to the tail buffer so it still reaches
-                            // the fallback flush below; it's too short to feed to
-                            // VAD (which demands exactly VAD_WINDOW_SIZE samples).
-                            if (offset > 0) tailBuffer.write(pcmWindow, 0, offset)
+                            // Feed the last partial PCM window with zero padding,
+                            // just as file transcription does. This lets VAD
+                            // include the captured end of an active phrase.
+                            val completeBytes = offset - offset % 2
+                            if (completeBytes > 0) {
+                                appendTail(pcmWindow, completeBytes)
+                                val samples = pcm16LeToVadWindow(pcmWindow, completeBytes, VAD_WINDOW_SIZE)
+                                synchronized(vadLock) {
+                                    vad.acceptWaveform(samples)
+                                    drainVadQueue()
+                                }
+                            }
                             break
                         }
 
-                        if (tailBuffer.size() + windowBytes > MAX_TAIL_BYTES) {
-                            // Cap memory usage — drop oldest half of tail. In practice
-                            // VAD will cut before this on any natural speech.
-                            val all = tailBuffer.toByteArray()
-                            val trimmed = all.copyOfRange(all.size / 2, all.size)
-                            tailBuffer.reset()
-                            tailBuffer.write(trimmed)
-                            tailStartSample += (all.size - trimmed.size) / 2
-                        }
-                        tailBuffer.write(pcmWindow, 0, windowBytes)
+                        appendTail(pcmWindow, windowBytes)
 
-                        val shortBuf = ByteBuffer.wrap(pcmWindow).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        val samples = FloatArray(VAD_WINDOW_SIZE) { shortBuf.get().toFloat() / 32768f }
+                        val samples = pcm16LeToVadWindow(pcmWindow, windowBytes, VAD_WINDOW_SIZE)
                         // acceptWaveform + drain MUST be in the same critical
                         // section: drain reads vad.empty/front/pop, and another
                         // reader could mutate Vad state between them, leaving
@@ -372,9 +378,9 @@ class VadRecorder(private val context: Context) {
                         prevSpeechDetected = false
                         withContext(Dispatchers.Main) { onSpeechActive(false) }
                     }
-                    // Flush any speech still inside VAD's buffer (user stopped before
-                    // min_silence elapsed) so the last utterance isn't lost.
-                    val beforeFlush = segmentsEmitted
+                    // Flush any detected speech still in progress. Never send
+                    // the undetected raw tail: silence or background noise can
+                    // make the recognizer invent an extra word after dictation.
                     try {
                         synchronized(vadLock) {
                             vad.flush()
@@ -382,28 +388,6 @@ class VadRecorder(private val context: Context) {
                         }
                     } catch (e: Exception) {
                         Log.w(TAG, "VAD flush failed: ${e.message}")
-                    }
-                    // If flush didn't surface a segment and we captured enough audio
-                    // since the last boundary, send the raw tail as a fallback so the
-                    // user's last phrase always lands in the pipeline.
-                    // Only the not-yet-emitted part of the tail may be
-                    // used as the fallback — earlier segments are already
-                    // in the transcriber pipeline.
-                    val tailEndSample = tailStartSample + tailBuffer.size() / 2
-                    val fallbackFrom = maxOf(lastProcessedEnd, tailStartSample)
-                    val fallbackBytes = ((tailEndSample - fallbackFrom) * 2).toInt()
-                    val tailMs = fallbackBytes / 32
-                    if (segmentsEmitted == beforeFlush && fallbackBytes >= MIN_TAIL_BYTES) {
-                        Log.i(TAG, "VAD produced no tail segment — sending raw PCM fallback (${fallbackBytes} bytes / ~${tailMs}ms)")
-                        val all = tailBuffer.toByteArray()
-                        val fallback = all.copyOfRange(
-                            ((fallbackFrom - tailStartSample) * 2).toInt(), all.size
-                        )
-                        if (!segmentChannel.trySend(fallback).isSuccess) {
-                            Log.w(TAG, "Fallback segment could not be queued — dropped")
-                        }
-                    } else if (segmentsEmitted == beforeFlush) {
-                        Log.w(TAG, "Tail below MIN threshold (${fallbackBytes} bytes / ~${tailMs}ms) — nothing to transcribe")
                     }
                     tailBuffer.reset()
                     segmentChannel.close()
@@ -464,8 +448,8 @@ class VadRecorder(private val context: Context) {
     /**
      * Graceful stop: arms a short linger window so trailing audio the user spoke
      * while tapping the bubble still reaches VAD, then lets the reader exit on
-     * its own. The reader's finally block flushes VAD and the raw PCM tail into
-     * the consumer, which keeps running in the background to transcribe and
+     * its own. The reader's finally block flushes detected speech into the
+     * consumer, which keeps running in the background to transcribe and
      * paste. Deliberately does NOT touch audioRecord — the reader owns it.
      */
     fun stop() {
