@@ -53,8 +53,8 @@ android {
         applicationId = "ru.dm1sh.rechka"
         minSdk = 33
         targetSdk = 35
-        versionCode = ciVersionCode ?: 25
-        versionName = "1.3.3" + (ciVersionCode?.let { "+$it" } ?: "")
+        versionCode = ciVersionCode ?: 26
+        versionName = "1.3.4" + (ciVersionCode?.let { "+$it" } ?: "")
         ndk {
             abiFilters += "arm64-v8a"
         }

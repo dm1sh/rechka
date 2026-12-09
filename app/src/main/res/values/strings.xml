@@ -181,10 +181,10 @@
 
     <!-- One-time "What's new" card for the current release. Shown on the
          main screen only after setup problems are cleared. -->
-    <string name="main_card_whats_new_title">Что нового в 1.3.3</string>
-    <string name="main_card_whats_new_line1">• Исправлена расшифровка некоторых MP4 с аудиодорожкой MP3.</string>
-    <string name="main_card_whats_new_line2">• Речка больше не передаёт MP3-декодеру лишние служебные данные.</string>
-    <string name="main_card_whats_new_line3">• Установленную модель GigaAM v4 при обновлении скачивать заново не нужно.</string>
+    <string name="main_card_whats_new_title">Что нового в 1.3.4</string>
+    <string name="main_card_whats_new_line1">• Плавающий микрофон можно расположить по центру экрана.</string>
+    <string name="main_card_whats_new_line2">• При диктовке и расшифровке с VAD меньше ложных слов из фонового шума.</string>
+    <string name="main_card_whats_new_line3">• Улучшено сохранение начала речи при запуске микрофона.</string>
 
     <string name="main_card_whats_new_dismiss">Понятно</string>
     <string name="main_needs_setup_sub">Несколько мелочей надо подкрутить — карточки ниже подскажут, что и где.</string>
